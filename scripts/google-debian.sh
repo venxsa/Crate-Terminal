@@ -57,6 +57,16 @@ sudo cp /etc/resolv.conf "$MNT/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' | sudo tee "$MNT/usr/sbin/policy-rc.d" > /dev/null
 sudo chmod +x "$MNT/usr/sbin/policy-rc.d"
 
+for hook in postinst.d postrm.d; do
+    in_guest dpkg-divert --local --rename \
+        --divert "/etc/kernel/$hook/zz-update-grub.disabled" \
+        --add "/etc/kernel/$hook/zz-update-grub"
+done
+
+sudo cat "$MNT/etc/fstab" || true
+sudo cp "$MNT/etc/fstab" "$MNT/etc/fstab.google" || true
+echo "/dev/vda / ext4 defaults 0 1" | sudo tee "$MNT/etc/fstab" > /dev/null
+
 sudo mkdir -p "$MNT/etc/initramfs-tools/conf.d"
 echo "RESUME=none" | sudo tee "$MNT/etc/initramfs-tools/conf.d/resume" > /dev/null
 printf 'virtio_mmio\nvirtio_blk\nvirtio_net\nvirtio_console\next4\n' \
@@ -79,10 +89,6 @@ done
 sudo cp "$MNT/boot/vmlinuz-$VERSION" "$WORK/vmlinuz"
 sudo cp "$MNT/boot/initrd.img-$VERSION" "$WORK/initrd"
 sudo chown "$(id -u):$(id -g)" "$WORK/vmlinuz" "$WORK/initrd"
-
-sudo cat "$MNT/etc/fstab" || true
-sudo cp "$MNT/etc/fstab" "$MNT/etc/fstab.google" || true
-echo "/dev/vda / ext4 defaults 0 1" | sudo tee "$MNT/etc/fstab" > /dev/null
 
 sudo mkdir -p "$MNT/etc/systemd/system/serial-getty@ttyAMA0.service.d"
 printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear --keep-baud 115200,38400,9600 %%I $TERM\n' \
