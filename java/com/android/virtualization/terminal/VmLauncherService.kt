@@ -194,7 +194,7 @@ class VmLauncherService : Service() {
                 stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val icon = Icon.createWithResource(resources, R.drawable.ic_launcher_foreground)
+        val icon = Icon.createWithResource(this, R.drawable.ic_launcher_foreground)
         val stopActionText: String? =
             resources.getString(R.string.service_notification_force_quit_action)
         val stopNotificationTitle: String? =
@@ -203,7 +203,7 @@ class VmLauncherService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(stopNotificationTitle)
             .setOngoing(true)
-            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(icon, stopActionText, stopPendingIntent).build())
             .build()
     }
