@@ -224,22 +224,22 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: bundle_assets
-          key: debian-${{ hashFiles('scripts/build-debian.sh') }}
+          key: google-debian-${{ hashFiles('scripts/google-debian.sh') }}
 
       - name: Debian system
         if: env.BUNDLE_SYSTEM == 'true' && steps.debian.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd zip || \
-          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd zip
-          scripts/build-debian.sh bundle_assets/assets/debian
+          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd zip pigz curl || \
+          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd zip pigz curl
+          scripts/google-debian.sh bundle_assets/assets/debian
 
       - name: Save Debian system
         if: env.BUNDLE_SYSTEM == 'true' && steps.debian.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: bundle_assets
-          key: debian-${{ hashFiles('scripts/build-debian.sh') }}
+          key: google-debian-${{ hashFiles('scripts/google-debian.sh') }}
 
       - uses: actions/setup-java@v4
         with:
