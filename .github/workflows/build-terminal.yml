@@ -1,0 +1,258 @@
+name: build-terminal
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      crate_repo:
+        description: GitHub repository with crate (owner/name)
+        required: false
+        default: SimplyLinux12/Crate
+      crate_ref:
+        description: Branch, tag or commit of crate
+        required: false
+        default: ''
+      gpu:
+        description: Bundle virglrenderer for the GPU display
+        required: false
+        default: 'true'
+      image_url:
+        description: Guest image URL template with {sdk} and {arch}
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build-terminal
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      API: "28"
+      TARGET: aarch64-linux-android
+      SLIRP_VERSION: v4.9.1
+      WITH_GPU: ${{ github.event.inputs.gpu != 'false' && 'true' || 'false' }}
+      CRATE_REPO: ${{ github.event.inputs.crate_repo || vars.CRATE_REPO || 'SimplyLinux12/Crate' }}
+      CRATE_REF: ${{ github.event.inputs.crate_ref || vars.CRATE_REF || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CRATE_REPO }}
+          ref: ${{ env.CRATE_REF }}
+          path: crate
+          token: ${{ secrets.CRATE_TOKEN || github.token }}
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup target add aarch64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crate/target
+          key: terminal-${{ hashFiles('crate/Cargo.lock') }}
+      - name: Toolchain
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android${API}-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android${API}-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
+          echo 'RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-rpath,$ORIGIN/../lib/arm64-v8a -C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_LTO=fat" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1" >> "$GITHUB_ENV"
+      - name: libslirp
+        working-directory: crate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config python3-pip
+          pip install meson
+          git clone --depth 1 --branch "$SLIRP_VERSION" https://gitlab.freedesktop.org/slirp/libslirp.git slirp-src
+          cd slirp-src
+          for f in $(grep -l '"/etc/resolv.conf"' src/*.c); do
+            sed -i 's|"/etc/resolv.conf"|(getenv("SLIRP_RESOLV_CONF") ? getenv("SLIRP_RESOLV_CONF") : "/etc/resolv.conf")|g' "$f"
+            sed -i '1i #include <stdlib.h>' "$f"
+          done
+          grep -rn 'SLIRP_RESOLV_CONF' src | cut -c1-160
+          mkdir -p subprojects
+          meson wrap install glib
+          meson wrap install pcre2
+          meson wrap install libffi
+          meson wrap install zlib
+          meson wrap install proxy-libintl
+          printf '#!/bin/sh\nf=$(printf "%%s" "$1" | tr -d T)\nshift\nexec "%s/llvm-ar" "$f" "$@"\n' "$BIN" > "$GITHUB_WORKSPACE/ar-nothin.sh"
+          chmod +x "$GITHUB_WORKSPACE/ar-nothin.sh"
+          cat > android.ini <<INI
+          [binaries]
+          c = '$BIN/aarch64-linux-android${API}-clang'
+          cpp = '$BIN/aarch64-linux-android${API}-clang++'
+          ar = '$GITHUB_WORKSPACE/ar-nothin.sh'
+          strip = '$BIN/llvm-strip'
+          pkg-config = 'false'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          [built-in options]
+          default_library = 'static'
+          INI
+          meson setup build --cross-file android.ini --buildtype release \
+            --default-library=static --wrap-mode=forcefallback \
+            -Dprefer_static=true -Dglib:default_library=static \
+            -Dglib:tests=false -Dglib:introspection=disabled -Dglib:libmount=disabled \
+            -Dglib:selinux=disabled -Dglib:xattr=false -Dglib:nls=disabled
+          ninja -C build
+          mkdir -p "$GITHUB_WORKSPACE/slirp-libs"
+          find build -name '*.a' -exec cp {} "$GITHUB_WORKSPACE/slirp-libs/" \;
+          GLIB=$(find build -name libglib-2.0.so | head -1)
+          [ -n "$GLIB" ] || { echo "libglib-2.0.so was not built"; exit 1; }
+          cp "$GLIB" "$GITHUB_WORKSPACE/slirp-libs/"
+          ls -la "$GITHUB_WORKSPACE/slirp-libs"
+          "$BIN/llvm-readelf" -d "$GLIB" | grep -E 'SONAME|NEEDED'
+          echo "SLIRP_LIB_DIR=$GITHUB_WORKSPACE/slirp-libs" >> "$GITHUB_ENV"
+          echo "SLIRP_EXTRA_LIBS=" >> "$GITHUB_ENV"
+          echo "SLIRP_DYLIBS=glib-2.0" >> "$GITHUB_ENV"
+      - name: virglrenderer
+        if: env.WITH_GPU == 'true'
+        working-directory: crate
+        run: |
+          pip install pyyaml
+          git clone --depth 1 --branch 1.1.0 https://gitlab.freedesktop.org/virgl/virglrenderer.git virgl-src \
+            || git clone --depth 1 https://gitlab.freedesktop.org/virgl/virglrenderer.git virgl-src
+          cd virgl-src
+          git log -1 --format='virglrenderer %h %s'
+          mkdir -p subprojects "$GITHUB_WORKSPACE/fakepc"
+          git clone --depth 1 --branch 1.5.10 https://github.com/anholt/libepoxy.git subprojects/libepoxy
+          grep -rn "declare_dependency\|override_dependency" subprojects/libepoxy --include=meson.build | head
+          if grep -rq "override_dependency" subprojects/libepoxy --include=meson.build; then
+            printf '[wrap-git]\nurl = https://github.com/anholt/libepoxy.git\nrevision = 1.5.10\ndirectory = libepoxy\n\n[provide]\ndependency_names = epoxy\n' > subprojects/libepoxy.wrap
+          else
+            VAR=$(grep -rhoE '^[A-Za-z_0-9]+ *= *declare_dependency' subprojects/libepoxy --include=meson.build | head -1 | sed 's/ *=.*//')
+            echo "epoxy dependency variable: $VAR"
+            printf '[wrap-git]\nurl = https://github.com/anholt/libepoxy.git\nrevision = 1.5.10\ndirectory = libepoxy\n\n[provide]\nepoxy = %s\n' "$VAR" > subprojects/libepoxy.wrap
+          fi
+          cat subprojects/libepoxy.wrap
+          for n in egl glesv2 gles2 gl; do
+            case $n in egl) L=-lEGL;; *) L=-lGLESv2;; esac
+            printf 'Name: %s\nDescription: %s\nVersion: 1.5\nLibs: %s\nCflags:\n' "$n" "$n" "$L" > "$GITHUB_WORKSPACE/fakepc/$n.pc"
+          done
+          cat > android.ini <<INI
+          [binaries]
+          c = '$BIN/aarch64-linux-android${API}-clang'
+          cpp = '$BIN/aarch64-linux-android${API}-clang++'
+          ar = '$GITHUB_WORKSPACE/ar-nothin.sh'
+          strip = '$BIN/llvm-strip'
+          pkg-config = 'pkg-config'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          [properties]
+          pkg_config_libdir = ['$GITHUB_WORKSPACE/fakepc']
+          [built-in options]
+          c_link_args = ['-Wl,-z,max-page-size=16384']
+          INI
+          python3 - > opts.txt <<'PY'
+          import re
+          txt = open('meson_options.txt').read()
+          blocks = re.findall(r"option\(\s*'([^']+)'(.*?)\)\s*(?=option\(|$)", txt, re.S)
+          want = {'platforms': '[]', 'tests': 'false', 'venus': 'false', 'video': 'false',
+                  'fuzzer': 'false', 'unstable_apis': 'false', 'minigbm_allocation': 'false',
+                  'valgrind': 'false', 'drm': 'false', 'drm-renderers': '[]',
+                  'render-server-worker': 'thread', 'tracing': 'none'}
+          for name, body in blocks:
+              if name not in want:
+                  continue
+              kind = re.search(r"type\s*:\s*'([^']+)'", body)
+              kind = kind.group(1) if kind else ''
+              value = want[name]
+              if kind == 'feature':
+                  value = 'disabled'
+              elif kind == 'boolean' and value not in ('true', 'false'):
+                  continue
+              elif kind == 'array':
+                  value = '[]'
+              elif kind == 'combo' and "'%s'" % value not in body:
+                  continue
+              print('-D%s=%s' % (name, value))
+          PY
+          cat opts.txt
+          meson setup build --cross-file android.ini --buildtype release \
+            --default-library=shared --force-fallback-for=epoxy \
+            -Dlibepoxy:egl=yes -Dlibepoxy:glx=no -Dlibepoxy:x11=false -Dlibepoxy:tests=false \
+            $(cat opts.txt)
+          ninja -C build
+          mkdir -p "$GITHUB_WORKSPACE/gpu-libs"
+          cp "$(find build -name libvirglrenderer.so | head -1)" "$GITHUB_WORKSPACE/gpu-libs/"
+          cp "$(find build -name libepoxy.so | head -1)" "$GITHUB_WORKSPACE/gpu-libs/"
+          for f in "$GITHUB_WORKSPACE"/gpu-libs/*.so; do echo "== $f"; "$BIN/llvm-readelf" -d "$f" | grep -E 'SONAME|NEEDED'; done
+      - name: Build libcrate
+        working-directory: crate
+        run: |
+          cargo rustc --release --lib -p crate-ffi --features slirp --target "$TARGET" --crate-type cdylib
+      - name: Check symbols
+        working-directory: crate
+        run: |
+          UNDEF=$("$BIN/llvm-nm" -D --undefined-only target/$TARGET/release/libcrate_ffi.so | grep -E ' (crate|_crate|slirp_)' || true)
+          [ -z "$UNDEF" ] || { echo "$UNDEF"; exit 1; }
+          "$BIN/llvm-nm" -D target/$TARGET/release/libcrate_ffi.so | grep -E ' T crate_' | head -5
+          "$BIN/llvm-readelf" -d target/$TARGET/release/libcrate_ffi.so | grep -E 'NEEDED|RUNPATH|RPATH'
+      - name: Stage native libraries
+        run: |
+          mkdir -p jniLibs/arm64-v8a
+          cp crate/target/$TARGET/release/libcrate_ffi.so jniLibs/arm64-v8a/libcrate.so
+          cp slirp-libs/libglib-2.0.so jniLibs/arm64-v8a/
+          if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
+          ls -la jniLibs/arm64-v8a
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build APK
+        run: |
+          ARGS="-Pcrate.dir=$GITHUB_WORKSPACE/crate"
+          if [ -n "${{ github.event.inputs.image_url }}" ]; then ARGS="$ARGS -Pimage.url=${{ github.event.inputs.image_url }}"; fi
+          gradle assembleRelease $ARGS --no-daemon
+      - name: Check APK
+        run: |
+          APK=$(ls build/outputs/apk/release/*.apk | head -1)
+          echo "APK=$APK" >> "$GITHUB_ENV"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*\.so'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate_jni.so'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate.so'
+          unzip -l "$APK" | grep -q 'assets/terminal/index.html'
+      - name: Package
+        run: |
+          mkdir -p out
+          cp "$APK" out/TerminalApp.apk
+          (cd out && sha256sum TerminalApp.apk > TerminalApp.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TerminalApp
+          path: |
+            out/TerminalApp.apk
+            out/TerminalApp.apk.sha256
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "TerminalApp $GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" out/TerminalApp.apk out/TerminalApp.apk.sha256 --clobber
