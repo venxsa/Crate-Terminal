@@ -19,6 +19,7 @@ import android.app.ActivityManager
 import android.content.Context
 import com.google.gson.Gson
 import java.io.BufferedReader
+import java.io.File
 import java.io.FileReader
 import java.io.IOException
 import java.io.Reader
@@ -78,11 +79,20 @@ internal data class ConfigJson(
             disks = vmDisks,
             network = network || forwardedPorts.isNotEmpty(),
             forwards = forwardedPorts.map { "tcp:127.0.0.1:$it:$it" },
-            gpu = if (!hasDisplay) 0 else if (gpu != null) 2 else 1,
+            gpu = if (!hasDisplay) 0 else if (wantsVirgl()) 2 else 1,
             displayWidth = width,
             displayHeight = height,
             input = hasDisplay && (input == null || input.keyboard || input.mouse || input.touchscreen || input.trackpad),
         )
+    }
+
+    private fun wantsVirgl(): Boolean {
+        return try {
+            val file = File(ImageArchive.getSdcardPathForTesting().toFile(), "display.txt")
+            file.isFile && file.readText().trim().lowercase() == "virgl"
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun chooseCpus(): Int {

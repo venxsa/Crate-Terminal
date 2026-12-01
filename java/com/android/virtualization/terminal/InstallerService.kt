@@ -148,6 +148,14 @@ class InstallerService : Service() {
     }
 
     private fun downloadFromSdcard(): Boolean {
+        if (LocalImage.exists()) {
+            try {
+                LocalImage.installTo(getDefault(this).installDir)
+                return true
+            } catch (e: IOException) {
+                Log.e(TAG, "Failed to install the local image", e)
+            }
+        }
         val archive = fromSdCard()
         val archive_path = archive.getPath()
 

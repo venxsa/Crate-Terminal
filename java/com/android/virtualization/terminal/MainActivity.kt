@@ -315,12 +315,20 @@ public class MainActivity :
             }
         }
 
+    private val storageForInstallLauncher =
+        registerForActivityResult(StartActivityForResult()) {
+            installerLauncher.launch(Intent(this, InstallerActivity::class.java))
+        }
+
     private fun installIfNecessary(): Boolean {
         // If payload from external storage exists(only for debuggable build) or there is no
         // installed image, launch installer activity.
         if (!image.isInstalled()) {
-            val intent = Intent(this, InstallerActivity::class.java)
-            installerLauncher.launch(intent)
+            if (!Environment.isExternalStorageManager()) {
+                requestStoragePermissions(this, storageForInstallLauncher)
+            } else {
+                installerLauncher.launch(Intent(this, InstallerActivity::class.java))
+            }
             return true
         }
         return false
