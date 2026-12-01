@@ -83,7 +83,7 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
 
         val image = InstalledImage.getDefault(this)
         diskSizeMb = bytesToMb(image.getApparentSize())
-        val minDiskSizeMb = bytesToMb(image.getSmallestSizePossible()).coerceAtMost(diskSizeMb)
+        val minDiskSizeMb = diskSizeMb
         var maxDiskSizeMb = getAvailableSizeMb()
         if (maxDiskSizeMb > defaultHostReserveSizeMb) {
             maxDiskSizeMb -= defaultHostReserveSizeMb

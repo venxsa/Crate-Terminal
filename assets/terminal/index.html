@@ -30,7 +30,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e
   'use strict';
   var E = TerminalEmulator;
   var params = new URLSearchParams(location.search);
+  var MIN_FONT = 5, MAX_FONT = 32;
   var fontSize = parseInt(params.get('fontSize'), 10) || 13;
+  try {
+    var savedSize = parseInt(localStorage.getItem('fontSize'), 10);
+    if (savedSize >= MIN_FONT && savedSize <= MAX_FONT) fontSize = savedSize;
+  } catch (e) {}
   var fontWeight = params.get('fontWeight') || '400';
   var fontWeightBold = params.get('fontWeightBold') || '700';
   var screenEl = document.getElementById('screen');
@@ -60,6 +65,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e
   var charW = 8, lineH = 16;
   var offset = 0;
   var cursorOn = true;
+  var pinchDistance = 0, pinchSize = 0;
   var scheduled = false;
   var decoder = new TextDecoder('utf-8');
 
@@ -155,7 +161,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e
 
   function render() {
     scheduled = false;
-    if (!emu) return;
+    if (!emu || pinchDistance > 0) return;
     var rowsEls = screenEl.children;
     while (rowsEls.length < emu.rows) {
       var d = document.createElement('div');
@@ -273,10 +279,31 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e
   });
 
   var touchY = null, touchMoved = false, touchAccum = 0;
+
+  function distance(t) {
+    return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  }
+
   screenEl.addEventListener('touchstart', function (e) {
+    if (e.touches.length === 2) {
+      pinchDistance = distance(e.touches);
+      pinchSize = fontSize;
+      touchY = null;
+      touchMoved = true;
+      return;
+    }
     if (e.touches.length === 1) { touchY = e.touches[0].clientY; touchMoved = false; touchAccum = 0; }
   }, { passive: true });
   screenEl.addEventListener('touchmove', function (e) {
+    if (e.touches.length === 2 && pinchDistance > 0) {
+      var size = Math.round(pinchSize * distance(e.touches) / pinchDistance);
+      size = Math.max(MIN_FONT, Math.min(MAX_FONT, size));
+      if (size !== fontSize) {
+        fontSize = size;
+        measure();
+      }
+      return;
+    }
     if (touchY === null || e.touches.length !== 1) return;
     var y = e.touches[0].clientY;
     touchAccum += y - touchY;
@@ -291,8 +318,20 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e
       touchMoved = true;
     }
   }, { passive: true });
-  screenEl.addEventListener('touchend', function () {
+  function endPinch() {
+    if (pinchDistance === 0) return;
+    pinchDistance = 0;
+    try { localStorage.setItem('fontSize', String(fontSize)); } catch (e) {}
+    fit();
+  }
+
+  screenEl.addEventListener('touchend', function (e) {
+    if (e.touches.length < 2) endPinch();
     if (!touchMoved) focusInput();
+    touchY = null;
+  }, { passive: true });
+  screenEl.addEventListener('touchcancel', function () {
+    endPinch();
     touchY = null;
   }, { passive: true });
   screenEl.addEventListener('wheel', function (e) {

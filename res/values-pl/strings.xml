@@ -90,4 +90,5 @@
     <string name="virgl_enabled" msgid="5242525588039698086">"Układ <xliff:g id="ID_1">VirGL</xliff:g> jest włączony"</string>
     <string name="installer_local_desc_text">Instalowanie wbudowanego Debiana. To może potrwać kilka minut.</string>
     <string name="installer_error_local">Instalacja nieudana: %1$s</string>
+    <string name="display_keyboard_button">Klawiatura</string>
 </resources>

@@ -18,6 +18,8 @@ package com.android.virtualization.terminal
 import android.os.Bundle
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 
 class DisplayActivity : BaseActivity() {
     private lateinit var displayView: CrateDisplayView
@@ -26,7 +28,22 @@ class DisplayActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_display)
         displayView = findViewById(R.id.display_view)
+        findViewById<View>(R.id.keyboard_button).setOnClickListener { toggleKeyboard() }
+        findViewById<View>(R.id.display_root).setOnApplyWindowInsetsListener { view, insets ->
+            view.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom)
+            insets
+        }
         makeFullscreen()
+    }
+
+    private fun toggleKeyboard() {
+        val inputMethod = getSystemService(InputMethodManager::class.java)
+        displayView.requestFocus()
+        if (displayView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true) {
+            inputMethod.hideSoftInputFromWindow(displayView.windowToken, 0)
+        } else {
+            inputMethod.showSoftInput(displayView, 0)
+        }
     }
 
     override fun onResume() {

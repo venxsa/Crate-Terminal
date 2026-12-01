@@ -28,6 +28,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
 import android.os.Parcelable
+import android.os.PowerManager
 import android.os.ResultReceiver
 import android.util.Log
 import androidx.annotation.WorkerThread
@@ -43,6 +44,7 @@ class VmLauncherService : Service() {
     private lateinit var image: InstalledImage
     private val receivers = CopyOnWriteArrayList<ResultReceiver>()
     private var logListener: CrateVm.OutputListener? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     interface VmLauncherServiceCallback {
         fun onVmStart()
@@ -64,6 +66,13 @@ class VmLauncherService : Service() {
         bgThreads = Executors.newCachedThreadPool(threadFactory)
         mainWorkerThread = Executors.newSingleThreadExecutor(threadFactory)
         image = InstalledImage.getDefault(this)
+        wakeLock =
+            getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:vm")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
     }
 
     override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
@@ -119,6 +128,7 @@ class VmLauncherService : Service() {
         diskSize: Long,
         resultReceiver: ResultReceiver,
     ) {
+        receivers.clear()
         receivers.add(resultReceiver)
         val image = InstalledImage.getDefault(this)
 
@@ -148,10 +158,10 @@ class VmLauncherService : Service() {
 
         CrateVm.onStopped = { reason ->
             val code = if (reason == CrateVm.STOP_ERROR) RESULT_ERROR else RESULT_STOP
-            receivers.forEach { it.send(code, null) }
             bgThreads.execute {
                 CrateNative.release()
                 stopSelf()
+                receivers.forEach { it.send(code, null) }
             }
         }
 
@@ -230,6 +240,7 @@ class VmLauncherService : Service() {
             CrateNative.release()
         }
         CrateVm.onStopped = null
+        wakeLock?.let { if (it.isHeld) it.release() }
         logListener?.let { CrateVm.detach(it) }
         getSystemService(NotificationManager::class.java).cancelAll()
         bgThreads.shutdownNow()
