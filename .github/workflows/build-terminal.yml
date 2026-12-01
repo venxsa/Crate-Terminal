@@ -217,13 +217,33 @@ jobs:
           cp slirp-libs/libglib-2.0.so jniLibs/arm64-v8a/
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
+
+      # SZYBKI DEBIAN: Pobiera oficjalny pakiet (kernel vmlinuz + initrd.img + rootfs) w ~1 minutę
       - name: Debian system
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd || \
-          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd
-          scripts/build-debian.sh assets/debian
+          sudo apt-get install -y pigz curl tar
+          mkdir -p assets/debian
+
+          echo "Pobieranie paczki z kernel, initrd i rootfs..."
+          curl -L --fail --retry 3 -o /tmp/images.tar.gz "https://dl.google.com/android/ferrochrome/latest/aarch64/images.tar.gz"
+
+          echo "Wypakowywanie plików..."
+          tar -xzf /tmp/images.tar.gz -C assets/debian/
+          rm -f /tmp/images.tar.gz
+
+          echo "Kompresja root_part do root_part.gz..."
+          if [ -f assets/debian/root_part ]; then
+            pigz -9 assets/debian/root_part
+          fi
+
+          # Usuń surowe obrazy > 1GB, aby zapobiec błędowi 'Required array size too large' w Gradle
+          find assets/debian -type f -size +1G ! -name '*.gz' -delete
+
+          echo "Zawartość assets/debian:"
+          ls -lh assets/debian
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
