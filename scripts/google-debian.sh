@@ -122,6 +122,7 @@ ExecStart=/usr/local/sbin/net-up.sh
 [Install]
 WantedBy=multi-user.target
 UNIT
+printf 'virtio_gpu\nvirtio_input\nevdev\n' | sudo tee "$MNT/etc/modules-load.d/crate.conf" > /dev/null
 in_guest systemctl enable net-up.service
 
 sudo tee "$MNT/etc/systemd/system/grow-root.service" > /dev/null <<'UNIT'

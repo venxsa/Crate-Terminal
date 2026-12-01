@@ -14,6 +14,7 @@
      limitations under the License.
  -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/display_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000">
@@ -26,4 +27,16 @@
         android:focusedByDefault="true">
         <requestFocus />
     </com.android.virtualization.terminal.CrateDisplayView>
+    <Button
+        android:id="@+id/keyboard_button"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="8dp"
+        android:alpha="0.6"
+        android:focusable="false"
+        android:contentDescription="@string/display_keyboard_button"
+        android:text="⌨"
+        android:textSize="20sp"
+        android:padding="0dp" />
 </FrameLayout>

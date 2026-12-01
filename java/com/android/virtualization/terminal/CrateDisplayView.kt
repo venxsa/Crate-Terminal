@@ -38,6 +38,10 @@ class CrateDisplayView(context: Context, attrs: AttributeSet?) :
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val target = RectF()
     private var buttons = 0
+    private var twoFingers = false
+    private var twoFingersScrolled = false
+    private var twoFingerStartY = 0f
+    private val scrollStep = 32f * resources.displayMetrics.density
     private var frameWidth = 0
     private var frameHeight = 0
 
@@ -122,6 +126,9 @@ class CrateDisplayView(context: Context, attrs: AttributeSet?) :
         }
         requestFocus()
         val isMouse = event.source and InputDevice.SOURCE_MOUSE != 0
+        if (!isMouse && handleTwoFingers(event)) {
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
             MotionEvent.ACTION_MOVE -> {
@@ -133,6 +140,40 @@ class CrateDisplayView(context: Context, attrs: AttributeSet?) :
                 CrateNative.inputPointer(pointerX(event), pointerY(event), 0)
                 buttons = 0
             }
+        }
+        return true
+    }
+
+    private fun handleTwoFingers(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> twoFingers = false
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!twoFingers) {
+                    twoFingers = true
+                    twoFingersScrolled = false
+                    twoFingerStartY = event.getY(0)
+                    CrateNative.inputPointer(pointerX(event), pointerY(event), 0)
+                    buttons = 0
+                }
+                return true
+            }
+        }
+        if (!twoFingers) {
+            return false
+        }
+        if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount >= 2) {
+            val steps = ((twoFingerStartY - event.getY(0)) / scrollStep).toInt()
+            if (steps != 0) {
+                CrateNative.inputScroll(0, steps)
+                twoFingerStartY -= steps * scrollStep
+                twoFingersScrolled = true
+            }
+        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+            if (!twoFingersScrolled) {
+                CrateNative.inputPointer(pointerX(event), pointerY(event), 2)
+                CrateNative.inputPointer(pointerX(event), pointerY(event), 0)
+            }
+            twoFingers = false
         }
         return true
     }
