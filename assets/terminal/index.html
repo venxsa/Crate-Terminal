@@ -21,7 +21,6 @@ window.onerror = function (m, s, l) {
 </script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
-<script src="vendor/addon-canvas.js"></script>
 <script>
 (function () {
   'use strict';
@@ -58,7 +57,6 @@ window.onerror = function (m, s, l) {
   var fitter = new FitAddon.FitAddon();
   term.loadAddon(fitter);
   term.open(container);
-  try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch (e) {}
 
   var textarea = term.textarea;
   textarea.setAttribute('autocapitalize', 'off');
@@ -154,7 +152,14 @@ window.onerror = function (m, s, l) {
     reset: function () { term.reset(); }
   };
 
+  if (window.ResizeObserver) new ResizeObserver(function () {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(fit, 50);
+  }).observe(container);
+  [100, 500, 1500].forEach(function (ms) { setTimeout(fit, ms); });
+
   fit();
+  term.write('\x1b[2m[terminal ' + term.cols + 'x' + term.rows + ']\x1b[0m\r\n');
   call('resize', term.cols, term.rows);
   call('ready');
 })();
