@@ -55,10 +55,10 @@ VERSION="$(basename "$(ls -d "$MNT"/lib/modules/* | sort -V | tail -1)")"
 echo 'features="base ext4 virtio"' | guest_file /etc/mkinitfs/mkinitfs.conf
 in_guest mkinitfs -c /etc/mkinitfs/mkinitfs.conf -b / "$VERSION"
 
-gzip -dc "$MNT/boot/initramfs-virt" | cpio -it > "$WORK/initrd.list"
+sudo gzip -dc "$MNT/boot/initramfs-virt" | cpio -it > "$WORK/initrd.list"
 for module in virtio_mmio virtio_blk; do
     grep -qE "/$module\.ko" "$WORK/initrd.list" \
-        || grep -qE "/$module\.ko" "$MNT/lib/modules/$VERSION/modules.builtin" \
+        || sudo grep -qE "/$module\.ko" "$MNT/lib/modules/$VERSION/modules.builtin" \
         || { echo "missing driver: $module"; exit 1; }
 done
 
