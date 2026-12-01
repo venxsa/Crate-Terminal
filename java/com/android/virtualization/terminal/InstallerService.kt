@@ -136,7 +136,9 @@ class InstallerService : Service() {
 
         executorService.execute(
             Runnable {
-                val success = downloadFromSdcard() || downloadFromUrl(isWifiOnly)
+                val success =
+                    if (LocalImage.exists(this)) installLocalImage()
+                    else downloadFromSdcard() || downloadFromUrl(isWifiOnly)
                 stopForeground(STOP_FOREGROUND_REMOVE)
 
                 synchronized(lock) { isInstalling = false }
@@ -147,15 +149,18 @@ class InstallerService : Service() {
         )
     }
 
-    private fun downloadFromSdcard(): Boolean {
-        if (LocalImage.exists(this)) {
-            try {
-                LocalImage.installTo(this, getDefault(this).installDir)
-                return true
-            } catch (e: IOException) {
-                Log.e(TAG, "Failed to install the local image", e)
-            }
+    private fun installLocalImage(): Boolean {
+        return try {
+            LocalImage.installTo(this, getDefault(this).installDir)
+            true
+        } catch (e: IOException) {
+            Log.e(TAG, "Failed to install the local image", e)
+            notifyError(getString(R.string.installer_error_local, e.toString()))
+            false
         }
+    }
+
+    private fun downloadFromSdcard(): Boolean {
         val archive = fromSdCard()
         val archive_path = archive.getPath()
 

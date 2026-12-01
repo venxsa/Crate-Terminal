@@ -50,6 +50,7 @@ public class InstallerActivity : BaseActivity() {
     private var installerServiceConnection: ServiceConnection? = null
     private lateinit var installProgressListener: InstallProgressListener
     private var installRequested = false
+    private var hasLocalImage = false
     private val installCompleted = ConditionVariable()
 
     public override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,13 +60,21 @@ public class InstallerActivity : BaseActivity() {
         installProgressListener = InstallProgressListener(this)
 
         setContentView(R.layout.activity_installer)
-        updateSizeEstimation(ESTIMATED_IMG_SIZE_BYTES)
-        measureImageSizeAndUpdateDescription()
 
         waitForWifiCheckbox = findViewById<CheckBox>(R.id.installer_wait_for_wifi_checkbox)
         installButton = findViewById<TextView>(R.id.installer_install_button)
 
         installButton.setOnClickListener(View.OnClickListener { requestInstall() })
+
+        hasLocalImage = fromSdCard().exists() || LocalImage.exists(this)
+        if (hasLocalImage) {
+            findViewById<TextView>(R.id.installer_desc).setText(R.string.installer_local_desc_text)
+            waitForWifiCheckbox.visibility = View.GONE
+            installButton.visibility = View.GONE
+        } else {
+            updateSizeEstimation(ESTIMATED_IMG_SIZE_BYTES)
+            measureImageSizeAndUpdateDescription()
+        }
 
         val intent = Intent(this, InstallerService::class.java)
         installerServiceConnection = InstallerServiceConnection(this)
@@ -100,8 +109,7 @@ public class InstallerActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
 
-        if (fromSdCard().exists() || LocalImage.exists(this)) {
-            showSnackBar("Auto installing", Snackbar.LENGTH_LONG)
+        if (hasLocalImage) {
             requestInstall()
         }
     }
@@ -130,7 +138,9 @@ public class InstallerActivity : BaseActivity() {
 
     private fun showSnackBar(message: String, length: Int) {
         val snackBar = Snackbar.make(findViewById<View>(android.R.id.content), message, length)
-        snackBar.anchorView = waitForWifiCheckbox
+        if (!hasLocalImage) {
+            snackBar.anchorView = waitForWifiCheckbox
+        }
         snackBar.show()
     }
 
@@ -163,6 +173,9 @@ public class InstallerActivity : BaseActivity() {
             if (enabled) R.string.installer_install_button_enabled_text
             else R.string.installer_install_button_disabled_text
         installButton.text = getString(resId)
+        if (hasLocalImage) {
+            installButton.visibility = if (enabled) View.VISIBLE else View.GONE
+        }
     }
 
     @MainThread
