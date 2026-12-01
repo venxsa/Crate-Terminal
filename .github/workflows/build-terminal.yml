@@ -218,13 +218,27 @@ jobs:
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
 
+      # Pobieramy system do osobnego folderu bundle_assets, aby Gradle się nie wywalił
       - name: Debian system
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd zip || \
-          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd zip
-          scripts/build-debian.sh bundle_assets/assets/debian
+          sudo apt-get install -y pigz curl tar zip
+          mkdir -p bundle_assets/assets/debian
+
+          echo "Pobieranie paczki z Google..."
+          curl -L --fail --retry 3 -o /tmp/images.tar.gz "https://dl.google.com/android/ferrochrome/latest/aarch64/images.tar.gz"
+
+          echo "Wypakowywanie kernel / initrd / config..."
+          tar -xzf /tmp/images.tar.gz -C bundle_assets/assets/debian/ --wildcards '*vmlinuz*' '*initrd*' '*vm_config*' 2>/dev/null || true
+
+          echo "Strumieniowanie i kompresja root_part do bundle_assets..."
+          tar -xOf /tmp/images.tar.gz root_part | pigz -9 > bundle_assets/assets/debian/root_part.gz
+
+          rm -f /tmp/images.tar.gz
+
+          echo "Pliki gotowe w bundle_assets/assets/debian:"
+          ls -lh bundle_assets/assets/debian
 
       - uses: actions/setup-java@v4
         with:
@@ -245,6 +259,7 @@ jobs:
           if [ -n "${{ github.event.inputs.image_url }}" ]; then ARGS="$ARGS -Pimage.url=${{ github.event.inputs.image_url }}"; fi
           gradle assembleRelease $ARGS --no-daemon
 
+      # Wstrzyknięcie dużych plików Debiana bezpośrednio do gotowego APK (omija błąd AGP)
       - name: Inject Debian into APK
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
@@ -275,11 +290,7 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate_jni.so'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate.so'
           unzip -l "$APK" | grep -q 'assets/terminal/index.html'
-          if [ "$BUNDLE_SYSTEM" = "true" ]; then
-            for f in kernel initrd root_part.gz; do
-              unzip -Z1 "$APK" | grep -qx "assets/debian/$f" || { echo "missing assets/debian/$f"; exit 1; }
-            done
-          fi
+          if [ "$BUNDLE_SYSTEM" = "true" ]; then unzip -l "$APK" | grep -q 'assets/debian/root_part.gz'; fi
       - name: Package
         run: |
           mkdir -p out

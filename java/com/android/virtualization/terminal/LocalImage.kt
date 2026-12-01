@@ -89,19 +89,22 @@ internal object LocalImage {
         prepare(dest)
         Log.i(TAG, "installing the bundled system")
         val names = context.assets.list(ASSET_DIR) ?: emptyArray()
-        context.assets.open("$ASSET_DIR/kernel").use { input ->
+        val kernel =
+            KERNEL_NAMES.firstOrNull { it in names }
+                ?: throw IOException("kernel not found in assets: ${names.joinToString()}")
+        context.assets.open("$ASSET_DIR/$kernel").use { input ->
             Files.copy(input, dest.resolve("kernel"), StandardCopyOption.REPLACE_EXISTING)
         }
-        val hasInitrd = names.contains("initrd")
-        if (hasInitrd) {
-            context.assets.open("$ASSET_DIR/initrd").use { input ->
+        val initrd = INITRD_NAMES.firstOrNull { it in names }
+        if (initrd != null) {
+            context.assets.open("$ASSET_DIR/$initrd").use { input ->
                 Files.copy(input, dest.resolve("initrd"), StandardCopyOption.REPLACE_EXISTING)
             }
         }
         GZIPInputStream(context.assets.open("$ASSET_DIR/$ASSET_DISK"), 1 shl 16).use { input ->
             Files.copy(input, dest.resolve("root_part"), StandardCopyOption.REPLACE_EXISTING)
         }
-        finish(dest, hasInitrd, DEFAULT_CMDLINE)
+        finish(dest, initrd != null, DEFAULT_CMDLINE)
     }
 
     @Throws(IOException::class)
