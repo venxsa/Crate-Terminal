@@ -140,12 +140,17 @@ object CrateVm {
 
     internal fun dispatchState(state: Int, reason: Int) {
         Log.i(TAG, "crate state=$state reason=$reason")
+        note("state=$state reason=$reason")
         if (state == STATE_STOPPED) {
             running = false
             onStopped?.invoke(reason)
         } else if (state == STATE_RUNNING) {
             running = true
         }
+    }
+
+    internal fun note(text: String) {
+        dispatchOutput("\u001b[2m[crate] $text\u001b[0m\r\n".toByteArray())
     }
 
     internal fun dispatchFrame(width: Int, height: Int) {
@@ -175,6 +180,12 @@ object CrateVm {
         synchronized(lock) {
             backlogLength = 0
         }
+        note(
+            "kernel=${File(spec.kernel).length()} initrd=${spec.initrd?.let { File(it).length() }} " +
+                "disk=${spec.disks.joinToString { File(it.path).length().toString() }} " +
+                "cpus=${spec.cpus} mem=${spec.memoryMib}"
+        )
+        note("cmdline: ${spec.cmdline}")
         hasDisplay = spec.hasDisplay
         hasInput = spec.input
 
@@ -202,6 +213,7 @@ object CrateVm {
         }
         running = true
         val startError = CrateNative.start()
+        note("start: ${startError ?: "ok"}")
         if (startError != null) {
             running = false
             CrateNative.release()
