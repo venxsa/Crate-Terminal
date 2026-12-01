@@ -68,6 +68,7 @@
     if (rows < 1) rows = 1;
     if (cols === this.cols && rows === this.rows) return;
     var self = this;
+    var shifted = 0;
     function fit(screen, keepBottom) {
       var out = screen;
       if (rows < out.length) {
@@ -78,6 +79,7 @@
             if (!self.inAlt) self.pushScrollback(out[0]);
             out.shift();
           }
+          shifted = cut;
           out.length = Math.min(out.length, rows);
         } else {
           out.length = rows;
@@ -91,14 +93,11 @@
       }
       return out;
     }
-    var oldRows = this.rows;
     this.cols = cols;
     this.rows = rows;
     this.screen = fit(this.screen, !this.inAlt);
     if (this.altScreen) this.altScreen = fit(this.altScreen, false);
-    if (this.rows < oldRows && !this.inAlt) {
-      this.y = Math.max(0, Math.min(this.y - Math.max(0, oldRows - rows), rows - 1));
-    }
+    this.y = Math.max(0, this.y - shifted);
     this.x = Math.min(this.x, cols - 1);
     this.y = Math.min(this.y, rows - 1);
     this.top = 0;

@@ -94,11 +94,16 @@ object CrateVm {
         synchronized(lock) {
             outputListeners.remove(listener)
             if (backlogLength > 0) {
-                listener.onOutput(backlog.copyOf(backlogLength))
+                listener.onOutput(withoutCursorQueries(backlog.copyOf(backlogLength)))
             }
             outputListeners.add(listener)
         }
     }
+
+    private fun withoutCursorQueries(data: ByteArray): ByteArray =
+        String(data, Charsets.ISO_8859_1)
+            .replace("\u001b[6n", "")
+            .toByteArray(Charsets.ISO_8859_1)
 
     fun detach(listener: OutputListener) {
         synchronized(lock) { outputListeners.remove(listener) }

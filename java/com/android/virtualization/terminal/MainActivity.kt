@@ -266,10 +266,6 @@ public class MainActivity :
         executorService.shutdown()
         getSystemService<AccessibilityManager>(AccessibilityManager::class.java)
             .removeAccessibilityStateChangeListener(this)
-        if (isVmRunning) {
-            val intent = VmLauncherService.getIntentForShutdown(this, this)
-            startService(intent)
-        }
         super.onDestroy()
     }
 

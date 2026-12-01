@@ -73,7 +73,7 @@ printf 'virtio_mmio\nvirtio_blk\nvirtio_net\nvirtio_console\next4\n' \
     | sudo tee -a "$MNT/etc/initramfs-tools/modules" > /dev/null
 
 in_guest apt-get update
-in_guest apt-get install -y --no-install-recommends initramfs-tools linux-image-arm64 iproute2 kmod
+in_guest apt-get install -y --no-install-recommends initramfs-tools linux-image-arm64 iproute2 kmod e2fsprogs
 
 PACKAGE="$(in_guest dpkg-query -W -f='${Depends}' linux-image-arm64 | grep -oE 'linux-image-[^ ,]+' | head -1)"
 VERSION="${PACKAGE#linux-image-}"
@@ -123,6 +123,39 @@ ExecStart=/usr/local/sbin/net-up.sh
 WantedBy=multi-user.target
 UNIT
 in_guest systemctl enable net-up.service
+
+sudo tee "$MNT/etc/systemd/system/grow-root.service" > /dev/null <<'UNIT'
+[Unit]
+Description=Grow the root filesystem to the disk size
+After=systemd-remount-fs.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/resize2fs /dev/vda
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+in_guest systemctl enable grow-root.service
+
+sudo tee "$MNT/etc/profile.d/crate-resize.sh" > /dev/null <<'PROFILE'
+if [ -n "${BASH_VERSION:-}" ] && [ "$(tty)" = /dev/ttyAMA0 ]; then
+    resize() {
+        local reply
+        IFS= read -rs -t 1 -d R -p $'\e7\e[999;999H\e[6n\e8' reply || return 0
+        reply="${reply##*[}"
+        [[ "$reply" =~ ^([0-9]+)\;([0-9]+)$ ]] || return 0
+        stty rows "${BASH_REMATCH[1]}" cols "${BASH_REMATCH[2]}"
+    }
+    crate_prompt() {
+        local status=$?
+        read -t 0 || resize
+        return $status
+    }
+    resize
+    PROMPT_COMMAND="crate_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+fi
+PROFILE
 in_guest apt-get clean
 
 sudo rm -f "$MNT/usr/sbin/policy-rc.d" "$MNT/usr/bin/qemu-aarch64-static" "$MNT/etc/resolv.conf"
