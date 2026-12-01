@@ -4,3 +4,4 @@
 /local.properties
 /jniLibs/arm64-v8a/*.so
 /assets/debian/
+/bundle_assets/

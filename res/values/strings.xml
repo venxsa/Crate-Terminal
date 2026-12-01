@@ -195,4 +195,6 @@
 
     <!-- Default title of a terminal tab [CHAR LIMIT=10] -->
     <string name="tab_default_title">Tab</string>
+    <string name="installer_local_desc_text">Installing the bundled Debian system. This may take a few minutes.</string>
+    <string name="installer_error_local">Installation failed: %1$s</string>
 </resources>
