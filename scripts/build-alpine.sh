@@ -155,7 +155,7 @@ if data[56:60] != b"ARMd":
 open(dst, "wb").write(data)
 PY
 
-echo "root=/dev/vda rw rootfstype=ext4 modules=virtio_mmio,virtio_blk,ext4 console=ttyAMA0 quiet mitigations=off" > "$OUT/cmdline.txt"
+echo "root=/dev/vda rw rootfstype=ext4 modules=virtio_mmio,virtio_blk,ext4 console=ttyAMA0 loglevel=4 mitigations=off" > "$OUT/cmdline.txt"
 e2fsck -fy "$IMG" || [ $? -le 1 ]
 gzip -9 -c "$IMG" > "$OUT/root_part.gz"
 rm -rf "$WORK"

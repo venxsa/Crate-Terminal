@@ -131,7 +131,13 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
 
     private fun loadMaxSize() {
         thread {
-            var maxDiskSizeMb = getAvailableSizeMb()
+            var maxDiskSizeMb =
+                try {
+                    getAvailableSizeMb()
+                } catch (e: Exception) {
+                    Log.e(MainActivity.TAG, "Cannot read free space", e)
+                    diskSizeMb + (16L shl 10)
+                }
             if (maxDiskSizeMb - defaultHostReserveSizeMb > diskSizeMb) {
                 maxDiskSizeMb -= defaultHostReserveSizeMb
             }
@@ -163,7 +169,12 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
 
     private fun resize() {
         val desiredDiskSizeMb = progressToMb(diskSizeSlider.progress)
-        val availableSizeMb = getAvailableSizeMb()
+        val availableSizeMb =
+            try {
+                getAvailableSizeMb()
+            } catch (e: Exception) {
+                desiredDiskSizeMb
+            }
         if (availableSizeMb < desiredDiskSizeMb) {
             Snackbar.make(
                     findViewById(android.R.id.content),
