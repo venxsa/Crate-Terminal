@@ -44,7 +44,6 @@ jobs:
       WITH_GPU: ${{ github.event.inputs.gpu != 'false' && 'true' || 'false' }}
       CRATE_REPO: ${{ github.event.inputs.crate_repo || vars.CRATE_REPO || 'SimplyLinux12/Crate' }}
       CRATE_REF: ${{ github.event.inputs.crate_ref || vars.CRATE_REF || '' }}
-      GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -219,27 +218,27 @@ jobs:
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
 
+      # Pobieramy system do osobnego folderu bundle_assets, aby Gradle się nie wywalił
       - name: Debian system
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pigz curl tar
-          mkdir -p assets/debian
+          sudo apt-get install -y pigz curl tar zip
+          mkdir -p bundle_assets/assets/debian
 
-          echo "Pobieranie paczki od Google..."
+          echo "Pobieranie paczki z Google..."
           curl -L --fail --retry 3 -o /tmp/images.tar.gz "https://dl.google.com/android/ferrochrome/latest/aarch64/images.tar.gz"
 
           echo "Wypakowywanie kernel / initrd / config..."
-          tar -xzf /tmp/images.tar.gz -C assets/debian/ --wildcards '*vmlinuz*' '*initrd*' '*vm_config*' 2>/dev/null || true
+          tar -xzf /tmp/images.tar.gz -C bundle_assets/assets/debian/ --wildcards '*vmlinuz*' '*initrd*' '*vm_config*' 2>/dev/null || true
 
-          echo "Strumieniowanie i kompresja root_part w locie do root_part.gz..."
-          tar -xOf /tmp/images.tar.gz root_part | pigz -9 > assets/debian/root_part.gz
+          echo "Strumieniowanie i kompresja root_part do bundle_assets..."
+          tar -xOf /tmp/images.tar.gz root_part | pigz -9 > bundle_assets/assets/debian/root_part.gz
 
           rm -f /tmp/images.tar.gz
-          find assets/debian -type f -size +1G -delete
 
-          echo "Pliki gotowe w assets/debian:"
-          ls -lh assets/debian
+          echo "Pliki gotowe w bundle_assets/assets/debian:"
+          ls -lh bundle_assets/assets/debian
 
       - uses: actions/setup-java@v4
         with:
@@ -256,27 +255,32 @@ jobs:
 
       - name: Build APK
         run: |
-          # 1. Zwiększ pamięć JVM dla Gradle do 6GB
-          echo "org.gradle.jvmargs=-Xmx6g -XX:+UseG1GC -XX:MaxMetaspaceSize=1g" >> gradle.properties
-
-          # 2. Skrypt init wyłączający ponowną kompresję dla gotowych archiwów gz/img
-          cat > init.gradle << 'EOF'
-          allprojects {
-              afterEvaluate { p ->
-                  if (p.plugins.hasPlugin("com.android.application") || p.plugins.hasPlugin("android")) {
-                      p.android {
-                          aaptOptions {
-                              noCompress "gz", "img", "bin"
-                          }
-                      }
-                  }
-              }
-          }
-          EOF
-
           ARGS="-Pcrate.dir=$GITHUB_WORKSPACE/crate"
           if [ -n "${{ github.event.inputs.image_url }}" ]; then ARGS="$ARGS -Pimage.url=${{ github.event.inputs.image_url }}"; fi
-          gradle assembleRelease -I init.gradle $ARGS --no-daemon
+          gradle assembleRelease $ARGS --no-daemon
+
+      # Wstrzyknięcie dużych plików Debiana bezpośrednio do gotowego APK (omija błąd AGP)
+      - name: Inject Debian into APK
+        if: env.BUNDLE_SYSTEM == 'true'
+        run: |
+          APK=$(ls build/outputs/apk/release/*.apk | head -1)
+          echo "Wstrzykiwanie systemu Debian do $APK..."
+          (cd bundle_assets && zip -0 -r "$GITHUB_WORKSPACE/$APK" assets/debian)
+
+          echo "Optymalizacja zipalign..."
+          ALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          "$ALIGN" -p -f 4 "$APK" "$APK.aligned"
+          mv "$APK.aligned" "$APK"
+
+          echo "Podpisywanie APK..."
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android "$APK"
+          "$SIGNER" verify "$APK"
 
       - name: Check APK
         run: |
