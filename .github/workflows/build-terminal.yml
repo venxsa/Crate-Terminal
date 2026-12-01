@@ -218,7 +218,7 @@ jobs:
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
 
-      # SZYBKI DEBIAN: Pobiera oficjalny pakiet (kernel vmlinuz + initrd.img + rootfs) w ~1 minutę
+      # Szybkie pobranie i kompresja w locie (omija limit 2GB w Javie/Gradle)
       - name: Debian system
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
@@ -226,22 +226,21 @@ jobs:
           sudo apt-get install -y pigz curl tar
           mkdir -p assets/debian
 
-          echo "Pobieranie paczki z kernel, initrd i rootfs..."
+          echo "Pobieranie paczki od Google..."
           curl -L --fail --retry 3 -o /tmp/images.tar.gz "https://dl.google.com/android/ferrochrome/latest/aarch64/images.tar.gz"
 
-          echo "Wypakowywanie plików..."
-          tar -xzf /tmp/images.tar.gz -C assets/debian/
+          echo "Wypakowywanie kernel / initrd / config..."
+          tar -xzf /tmp/images.tar.gz -C assets/debian/ --wildcards '*vmlinuz*' '*initrd*' '*vm_config*' 2>/dev/null || true
+
+          echo "Strumieniowanie i kompresja root_part w locie do root_part.gz..."
+          tar -xOf /tmp/images.tar.gz root_part | pigz -9 > assets/debian/root_part.gz
+
           rm -f /tmp/images.tar.gz
 
-          echo "Kompresja root_part do root_part.gz..."
-          if [ -f assets/debian/root_part ]; then
-            pigz -9 assets/debian/root_part
-          fi
+          # Zabezpieczenie przed jakimkolwiek plikiem >= 1GB
+          find assets/debian -type f -size +1G -delete
 
-          # Usuń surowe obrazy > 1GB, aby zapobiec błędowi 'Required array size too large' w Gradle
-          find assets/debian -type f -size +1G ! -name '*.gz' -delete
-
-          echo "Zawartość assets/debian:"
+          echo "Pliki gotowe w assets/debian:"
           ls -lh assets/debian
 
       - uses: actions/setup-java@v4
