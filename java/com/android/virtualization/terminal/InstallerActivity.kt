@@ -100,7 +100,7 @@ public class InstallerActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
 
-        if (fromSdCard().exists() || LocalImage.exists()) {
+        if (fromSdCard().exists() || LocalImage.exists(this)) {
             showSnackBar("Auto installing", Snackbar.LENGTH_LONG)
             requestInstall()
         }

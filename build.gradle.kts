@@ -54,6 +54,10 @@ android {
         aidl = true
     }
 
+    androidResources {
+        noCompress += listOf("gz")
+    }
+
     packaging {
         jniLibs { useLegacyPackaging = true }
     }

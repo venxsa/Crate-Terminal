@@ -148,9 +148,9 @@ class InstallerService : Service() {
     }
 
     private fun downloadFromSdcard(): Boolean {
-        if (LocalImage.exists()) {
+        if (LocalImage.exists(this)) {
             try {
-                LocalImage.installTo(getDefault(this).installDir)
+                LocalImage.installTo(this, getDefault(this).installDir)
                 return true
             } catch (e: IOException) {
                 Log.e(TAG, "Failed to install the local image", e)

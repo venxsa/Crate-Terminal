@@ -23,6 +23,10 @@ on:
         description: Guest image URL template with {sdk} and {arch}
         required: false
         default: ''
+      bundle_system:
+        description: Build Debian arm64 and bundle it into the APK
+        required: false
+        default: 'true'
 
 permissions:
   contents: write
@@ -36,6 +40,7 @@ jobs:
       API: "28"
       TARGET: aarch64-linux-android
       SLIRP_VERSION: v4.9.1
+      BUNDLE_SYSTEM: ${{ github.event.inputs.bundle_system != 'false' && 'true' || 'false' }}
       WITH_GPU: ${{ github.event.inputs.gpu != 'false' && 'true' || 'false' }}
       CRATE_REPO: ${{ github.event.inputs.crate_repo || vars.CRATE_REPO || 'SimplyLinux12/Crate' }}
       CRATE_REF: ${{ github.event.inputs.crate_ref || vars.CRATE_REF || '' }}
@@ -212,6 +217,12 @@ jobs:
           cp slirp-libs/libglib-2.0.so jniLibs/arm64-v8a/
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
+      - name: Debian system
+        if: env.BUNDLE_SYSTEM == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd
+          scripts/build-debian.sh assets/debian
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -237,6 +248,7 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate_jni.so'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate.so'
           unzip -l "$APK" | grep -q 'assets/terminal/index.html'
+          if [ "$BUNDLE_SYSTEM" = "true" ]; then unzip -l "$APK" | grep -q 'assets/debian/root_part.gz'; fi
       - name: Package
         run: |
           mkdir -p out

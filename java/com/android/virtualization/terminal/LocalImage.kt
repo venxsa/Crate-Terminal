@@ -15,6 +15,7 @@
  */
 package com.android.virtualization.terminal
 
+import android.content.Context
 import android.util.Log
 import com.android.virtualization.terminal.MainActivity.Companion.TAG
 import java.io.File
@@ -22,6 +23,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.zip.GZIPInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,35 +33,79 @@ internal object LocalImage {
     private val DISK_NAMES = listOf("root_part", "rootfs.img", "rootfs", "disk.img", "debian.img", "root.img")
     private const val CMDLINE_FILE = "cmdline.txt"
     private const val DEFAULT_CMDLINE = "root=/dev/vda rw console=ttyAMA0"
+    private const val ASSET_DIR = "debian"
+    private const val ASSET_DISK = "root_part.gz"
 
     private fun dir(): File = ImageArchive.getSdcardPathForTesting().toFile()
 
     private fun find(names: List<String>): File? =
         names.map { File(dir(), it) }.firstOrNull { it.isFile }
 
-    fun exists(): Boolean = find(KERNEL_NAMES) != null && find(DISK_NAMES) != null
+    private fun hasFiles(): Boolean = find(KERNEL_NAMES) != null && find(DISK_NAMES) != null
+
+    private fun hasBundled(context: Context): Boolean =
+        context.assets.list(ASSET_DIR)?.contains(ASSET_DISK) == true
+
+    fun exists(context: Context): Boolean = hasFiles() || hasBundled(context)
 
     @Throws(IOException::class)
-    fun installTo(dest: Path) {
+    fun installTo(context: Context, dest: Path) {
+        if (hasFiles()) {
+            installFromFiles(dest)
+        } else {
+            installFromAssets(context, dest)
+        }
+    }
+
+    private fun prepare(dest: Path) {
+        Files.createDirectories(dest)
+        Files.deleteIfExists(dest.resolve(InstalledImage.MARKER_FILENAME))
+    }
+
+    private fun readCmdline(): String {
+        val cmdlineFile = File(dir(), CMDLINE_FILE)
+        return if (cmdlineFile.isFile) cmdlineFile.readText().trim().ifEmpty { DEFAULT_CMDLINE }
+        else DEFAULT_CMDLINE
+    }
+
+    @Throws(IOException::class)
+    private fun installFromFiles(dest: Path) {
         val kernel = find(KERNEL_NAMES) ?: throw IOException("kernel not found in ${dir()}")
         val disk = find(DISK_NAMES) ?: throw IOException("disk not found in ${dir()}")
         val initrd = find(INITRD_NAMES)
 
-        Files.createDirectories(dest)
-        Files.deleteIfExists(dest.resolve(InstalledImage.MARKER_FILENAME))
-
+        prepare(dest)
         Log.i(TAG, "installing local image from ${dir()}")
         Files.copy(kernel.toPath(), dest.resolve("kernel"), StandardCopyOption.REPLACE_EXISTING)
         if (initrd != null) {
             Files.copy(initrd.toPath(), dest.resolve("initrd"), StandardCopyOption.REPLACE_EXISTING)
         }
         Files.copy(disk.toPath(), dest.resolve("root_part"), StandardCopyOption.REPLACE_EXISTING)
+        finish(dest, initrd != null, readCmdline())
+    }
 
-        val cmdlineFile = File(dir(), CMDLINE_FILE)
-        val cmdline =
-            if (cmdlineFile.isFile) cmdlineFile.readText().trim().ifEmpty { DEFAULT_CMDLINE }
-            else DEFAULT_CMDLINE
+    @Throws(IOException::class)
+    private fun installFromAssets(context: Context, dest: Path) {
+        prepare(dest)
+        Log.i(TAG, "installing the bundled system")
+        val names = context.assets.list(ASSET_DIR) ?: emptyArray()
+        context.assets.open("$ASSET_DIR/kernel").use { input ->
+            Files.copy(input, dest.resolve("kernel"), StandardCopyOption.REPLACE_EXISTING)
+        }
+        val hasInitrd = names.contains("initrd")
+        if (hasInitrd) {
+            context.assets.open("$ASSET_DIR/initrd").use { input ->
+                Files.copy(input, dest.resolve("initrd"), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        GZIPInputStream(context.assets.open("$ASSET_DIR/$ASSET_DISK"), 1 shl 16).use { input ->
+            Files.copy(input, dest.resolve("root_part"), StandardCopyOption.REPLACE_EXISTING)
+        }
+        finish(dest, hasInitrd, DEFAULT_CMDLINE)
+    }
 
+    @Throws(IOException::class)
+    private fun finish(dest: Path, hasInitrd: Boolean, cmdline: String) {
         val config =
             JSONObject()
                 .put("name", "debian")
@@ -87,7 +133,7 @@ internal object LocalImage {
                                 .put("image", "\$PAYLOAD_DIR/root_part")
                         ),
                 )
-        if (initrd != null) {
+        if (hasInitrd) {
             config.put("initrd", "\$PAYLOAD_DIR/initrd")
         }
         dest.resolve("vm_config.json").toFile().writeText(config.toString())
