@@ -90,8 +90,8 @@ internal object LocalImage {
         if (initrd != null) {
             config.put("initrd", "\$PAYLOAD_DIR/initrd")
         }
-        Files.writeString(dest.resolve("vm_config.json"), config.toString())
-        Files.writeString(dest.resolve("build_id"), "local ${InstalledImage.RELEASE_YEAR}\n")
+        dest.resolve("vm_config.json").toFile().writeText(config.toString())
+        dest.resolve("build_id").toFile().writeText("local ${InstalledImage.RELEASE_YEAR}\n")
         Files.createFile(dest.resolve(InstalledImage.MARKER_FILENAME))
     }
 }
