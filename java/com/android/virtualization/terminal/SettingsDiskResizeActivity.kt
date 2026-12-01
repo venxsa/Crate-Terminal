@@ -27,6 +27,7 @@ import android.os.storage.StorageManager.UUID_DEFAULT
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
+import android.util.Log
 import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.widget.SeekBar
@@ -36,8 +37,10 @@ import androidx.core.view.isVisible
 import com.android.virtualization.terminal.VmLauncherService.VmLauncherServiceCallback
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import java.io.IOException
 import java.util.Locale
 import java.util.regex.Pattern
+import kotlin.concurrent.thread
 
 class SettingsDiskResizeActivity : AppCompatActivity() {
     private val numberPattern: Pattern = Pattern.compile("[\\d]*[\\٫.,]?[\\d]+")
@@ -79,40 +82,32 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.settings_disk_resize)
 
-        diskSizeStepMb = 1L shl resources.getInteger(R.integer.disk_size_round_up_step_size_in_mb)
+        diskSizeStepMb = 1024
 
         val image = InstalledImage.getDefault(this)
         diskSizeMb = bytesToMb(image.getApparentSize())
-        val minDiskSizeMb = diskSizeMb
-        var maxDiskSizeMb = getAvailableSizeMb()
-        if (maxDiskSizeMb > defaultHostReserveSizeMb) {
-            maxDiskSizeMb -= defaultHostReserveSizeMb
-        }
-
         diskSizeText = findViewById<TextView>(R.id.settings_disk_resize_resize_gb_assigned)!!
         diskMaxSizeText = findViewById<TextView>(R.id.settings_disk_resize_resize_gb_max)
-        diskMaxSizeText.text =
-            getString(
-                R.string.settings_disk_resize_resize_gb_max_format,
-                localizedFileSize(maxDiskSizeMb, /* isShort= */ true),
-            )
 
         buttons = findViewById<View>(R.id.buttons)
         diskSizeSlider = findViewById<SeekBar>(R.id.settings_disk_resize_disk_size_slider)!!
         cancelButton = findViewById<View>(R.id.settings_disk_resize_cancel_button)
         resizeButton = findViewById<View>(R.id.settings_disk_resize_resize_button)
-        diskSizeSlider.min = mbToProgress(minDiskSizeMb)
-        diskSizeSlider.max = mbToProgress(maxDiskSizeMb)
-        diskSizeSlider.progress = mbToProgress(diskSizeMb)
+        diskSizeSlider.max = currentProgress()
+        diskSizeSlider.min = currentProgress()
+        diskSizeSlider.progress = currentProgress()
+        diskSizeSlider.isEnabled = false
         updateSliderText(diskSizeMb)
+        loadMaxSize()
 
         diskSizeSlider.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    updateSliderText(progressToMb(progress))
-                    buttons.isVisible = true
-                    cancelButton.isVisible = true
-                    resizeButton.isVisible = true
+                    val changed = progress > currentProgress()
+                    updateSliderText(if (changed) progressToMb(progress) else diskSizeMb)
+                    buttons.isVisible = changed
+                    cancelButton.isVisible = changed
+                    resizeButton.isVisible = changed
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -130,8 +125,26 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
         resizeButton.setOnClickListener { showConfirmationDialog() }
     }
 
+    private fun currentProgress(): Int {
+        return mbToProgress(diskSizeMb + diskSizeStepMb - 1)
+    }
+
+    private fun loadMaxSize() {
+        thread {
+            var maxDiskSizeMb = getAvailableSizeMb()
+            if (maxDiskSizeMb - defaultHostReserveSizeMb > diskSizeMb) {
+                maxDiskSizeMb -= defaultHostReserveSizeMb
+            }
+            runOnUiThread {
+                diskSizeSlider.max = maxOf(mbToProgress(maxDiskSizeMb), currentProgress())
+                diskSizeSlider.isEnabled = true
+                updateMaxSizeText(progressToMb(diskSizeSlider.max))
+            }
+        }
+    }
+
     fun cancel() {
-        diskSizeSlider.progress = mbToProgress(diskSizeMb)
+        diskSizeSlider.progress = currentProgress()
         buttons.isVisible = false
     }
 
@@ -164,13 +177,38 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
             return
         }
 
-        diskSizeMb = desiredDiskSizeMb
         buttons.isVisible = false
+        diskSizeSlider.isEnabled = false
 
-        // Note: we first stop the VM, and wait for it to fully stop. Then we (re) start the Main
-        // Activity with an extra argument specifying the new size. The actual resizing will be done
-        // there.
-        // TODO: show progress until the stop is confirmed
+        val appContext = applicationContext
+        thread {
+            val resized =
+                try {
+                    InstalledImage.getDefault(appContext).resize(mbToBytes(desiredDiskSizeMb))
+                } catch (e: IOException) {
+                    Log.e(MainActivity.TAG, "Failed to resize the disk", e)
+                    null
+                }
+            runOnUiThread {
+                if (resized == null) {
+                    diskSizeSlider.isEnabled = true
+                    cancel()
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            R.string.settings_disk_resize_failed_message,
+                            Snackbar.LENGTH_LONG,
+                        )
+                        .show()
+                } else {
+                    diskSizeMb = bytesToMb(resized)
+                    restartVm()
+                }
+            }
+        }
+    }
+
+    private fun restartVm() {
+        val appContext = applicationContext
         val intent =
             VmLauncherService.getIntentForShutdown(
                 this,
@@ -180,15 +218,15 @@ class SettingsDiskResizeActivity : AppCompatActivity() {
                     override fun onTerminalAvailable(info: TerminalInfo) {}
 
                     override fun onVmStop() {
-                        finish()
-
-                        val intent =
-                            baseContext.packageManager.getLaunchIntentForPackage(
-                                baseContext.packageName
+                        val launch =
+                            appContext.packageManager.getLaunchIntentForPackage(
+                                appContext.packageName
                             )!!
-                        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        intent.putExtra(MainActivity.EXTRA_DISK_SIZE, mbToBytes(diskSizeMb))
-                        startActivity(intent)
+                        launch.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        )
+                        startActivity(launch)
+                        finish()
                     }
 
                     override fun onVmError() {}

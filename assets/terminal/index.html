@@ -4,363 +4,152 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Terminal</title>
+<link rel="stylesheet" href="vendor/xterm.css">
 <style>
-html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1e1e; overflow: hidden; }
-#screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; color: #d4d4d4; font-family: monospace; white-space: pre; touch-action: none; -webkit-user-select: text; user-select: text; }
-.row { display: block; height: var(--lh); line-height: var(--lh); }
-.cur { outline: 1px solid #d4d4d4; }
-.cur.on { background: #d4d4d4; color: #1e1e1e; }
-.b { font-weight: var(--wb); }
-.d { opacity: 0.6; }
-.i { font-style: italic; }
-.u { text-decoration: underline; }
-.s { text-decoration: line-through; }
-.u.s { text-decoration: underline line-through; }
-#input { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; overflow: hidden; caret-color: transparent; }
-#measure { position: absolute; visibility: hidden; white-space: pre; font-family: monospace; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+#terminal { position: absolute; left: 2px; top: 0; right: 0; bottom: 0; overflow: hidden; }
 </style>
 </head>
 <body>
-<div id="screen"></div>
-<textarea id="input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Terminal input"></textarea>
-<span id="measure">WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW</span>
-<script src="emulator.js"></script>
+<div id="terminal"></div>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="vendor/addon-canvas.js"></script>
 <script>
 (function () {
   'use strict';
-  var E = TerminalEmulator;
-  var params = new URLSearchParams(location.search);
   var MIN_FONT = 5, MAX_FONT = 32;
+  var params = new URLSearchParams(location.search);
   var fontSize = parseInt(params.get('fontSize'), 10) || 13;
   try {
-    var savedSize = parseInt(localStorage.getItem('fontSize'), 10);
-    if (savedSize >= MIN_FONT && savedSize <= MAX_FONT) fontSize = savedSize;
+    var saved = parseInt(localStorage.getItem('fontSize'), 10);
+    if (saved >= MIN_FONT && saved <= MAX_FONT) fontSize = saved;
   } catch (e) {}
-  var fontWeight = params.get('fontWeight') || '400';
-  var fontWeightBold = params.get('fontWeightBold') || '700';
-  var screenEl = document.getElementById('screen');
-  var inputEl = document.getElementById('input');
-  var measureEl = document.getElementById('measure');
-  var SENTINEL = '  ';
-
-  var palette = [];
-  var base = ['#1e1e1e', '#cd3131', '#0dbc79', '#e5e510', '#2472c8', '#bc3fbc', '#11a8cd', '#e5e5e5',
-              '#666666', '#f14c4c', '#23d18b', '#f5f543', '#3b8eea', '#d670d6', '#29b8db', '#ffffff'];
-  for (var i = 0; i < 16; i++) palette.push(base[i]);
-  var steps = [0, 95, 135, 175, 215, 255];
-  for (var r = 0; r < 6; r++) for (var g = 0; g < 6; g++) for (var b = 0; b < 6; b++) palette.push('rgb(' + steps[r] + ',' + steps[g] + ',' + steps[b] + ')');
-  for (var k = 0; k < 24; k++) { var v = 8 + k * 10; palette.push('rgb(' + v + ',' + v + ',' + v + ')'); }
-
-  function color(c, isFg) {
-    if (c === E.DEFAULT) return isFg ? '#d4d4d4' : '#1e1e1e';
-    if (c >= E.RGB_FLAG) return 'rgb(' + ((c >> 16) & 255) + ',' + ((c >> 8) & 255) + ',' + (c & 255) + ')';
-    return palette[c] || '#d4d4d4';
-  }
-
-  function esc(s) {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
-
-  var emu;
-  var charW = 8, lineH = 16;
-  var offset = 0;
-  var cursorOn = true;
-  var pinchDistance = 0, pinchSize = 0;
-  var scheduled = false;
-  var decoder = new TextDecoder('utf-8');
 
   function bridge(name) {
-    return window.TerminalApp && typeof window.TerminalApp[name] === 'function' ? window.TerminalApp[name].bind(window.TerminalApp) : null;
+    return window.TerminalApp && typeof window.TerminalApp[name] === 'function'
+      ? window.TerminalApp[name].bind(window.TerminalApp) : null;
   }
 
-  function send(s) {
-    var f = bridge('input');
-    if (f && s) f(s);
+  function call() {
+    var f = bridge(arguments[0]);
+    if (f) f.apply(null, Array.prototype.slice.call(arguments, 1));
   }
 
-  function measure() {
-    measureEl.style.fontSize = fontSize + 'px';
-    measureEl.style.fontWeight = fontWeight;
-    var rect = measureEl.getBoundingClientRect();
-    charW = rect.width / 40 || 8;
-    lineH = Math.ceil(fontSize * 1.25);
-    document.documentElement.style.setProperty('--lh', lineH + 'px');
-    document.documentElement.style.setProperty('--wb', fontWeightBold);
-    screenEl.style.fontSize = fontSize + 'px';
-    screenEl.style.fontWeight = fontWeight;
+  var container = document.getElementById('terminal');
+  var term = new Terminal({
+    fontSize: fontSize,
+    fontFamily: 'monospace',
+    fontWeight: params.get('fontWeight') || '400',
+    fontWeightBold: params.get('fontWeightBold') || '700',
+    cursorBlink: false,
+    cursorStyle: 'block',
+    scrollback: 2000,
+    screenReaderMode: params.get('screenReaderMode') === 'true',
+    theme: { background: '#000000', foreground: '#ffffff', cursor: '#ffffff', cursorAccent: '#000000' }
+  });
+  var fitter = new FitAddon.FitAddon();
+  term.loadAddon(fitter);
+  term.open(container);
+  try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch (e) {}
+
+  var textarea = term.textarea;
+  textarea.setAttribute('autocapitalize', 'off');
+  textarea.setAttribute('autocomplete', 'off');
+  textarea.setAttribute('autocorrect', 'off');
+  textarea.setAttribute('spellcheck', 'false');
+
+  function withCtrl(data) {
+    if (!window.ctrl || data.length !== 1) return data;
+    window.ctrl = false;
+    var code = data.toUpperCase().charCodeAt(0);
+    if (code >= 64 && code <= 95) return String.fromCharCode(code - 64);
+    return code === 32 ? '\x00' : data;
   }
+
+  term.onData(function (data) { call('input', withCtrl(data)); });
+  term.onResize(function (size) { call('resize', size.cols, size.rows); });
+  term.onTitleChange(function (title) { call('setTitle', title); });
 
   function fit() {
-    measure();
-    var cols = Math.max(2, Math.floor(window.innerWidth / charW));
-    var rows = Math.max(1, Math.floor(window.innerHeight / lineH));
-    if (!emu) {
-      emu = new E.Emulator(cols, rows, {
-        data: send,
-        title: function (t) { var f = bridge('setTitle'); if (f) f(t); }
-      });
-    } else {
-      emu.resize(cols, rows);
-    }
-    var f = bridge('resize');
-    if (f) f(cols, rows);
-    schedule();
+    try { fitter.fit(); } catch (e) {}
+    term.scrollToBottom();
   }
 
-  function cellStyle(cell) {
-    var fg = cell.fg, bg = cell.bg, a = cell.a;
-    var inv = (a & E.A_INVERSE) !== 0;
-    var f = color(inv ? (bg === E.DEFAULT ? -1 : bg) : fg, !inv);
-    var bgc = color(inv ? fg : bg, inv);
-    if (inv) {
-      f = bg === E.DEFAULT ? '#1e1e1e' : color(bg, true);
-      bgc = fg === E.DEFAULT ? '#d4d4d4' : color(fg, true);
-    } else if ((a & E.A_BOLD) && fg >= 0 && fg < 8) {
-      f = palette[fg + 8];
-    }
-    return { f: f, b: bgc, a: a, plainBg: !inv && bg === E.DEFAULT };
-  }
-
-  function renderRow(row, cy) {
-    var html = '';
-    var runKey = null, runText = '', runStyle = null;
-    function flush() {
-      if (runText === '') return;
-      var cls = '';
-      if (runStyle.a & E.A_BOLD) cls += ' b';
-      if (runStyle.a & E.A_DIM) cls += ' d';
-      if (runStyle.a & E.A_ITALIC) cls += ' i';
-      if (runStyle.a & E.A_UNDERLINE) cls += ' u';
-      if (runStyle.a & E.A_STRIKE) cls += ' s';
-      var st = 'color:' + runStyle.f + ';' + (runStyle.plainBg ? '' : 'background:' + runStyle.b + ';');
-      html += '<span class="' + cls.trim() + '" style="' + st + '">' + esc(runText) + '</span>';
-      runText = '';
-    }
-    for (var x = 0; x < row.length; x++) {
-      var cell = row[x];
-      var isCursor = cy === emu.y && x === emu.x && offset === 0 && emu.cursorVisible;
-      var ch = (cell.a & E.A_HIDDEN) ? ' ' : cell.c;
-      if (isCursor) {
-        flush();
-        runKey = null;
-        html += '<span class="cur' + (cursorOn ? ' on' : '') + '">' + esc(ch) + '</span>';
-        continue;
-      }
-      var s = cellStyle(cell);
-      var key = s.f + '|' + s.b + '|' + s.a + '|' + s.plainBg;
-      if (key !== runKey) {
-        flush();
-        runKey = key;
-        runStyle = s;
-      }
-      runText += ch;
-    }
-    flush();
-    return html;
-  }
-
-  function render() {
-    scheduled = false;
-    if (!emu || pinchDistance > 0) return;
-    var rowsEls = screenEl.children;
-    while (rowsEls.length < emu.rows) {
-      var d = document.createElement('div');
-      d.className = 'row';
-      screenEl.appendChild(d);
-    }
-    while (rowsEls.length > emu.rows) screenEl.removeChild(screenEl.lastChild);
-    var maxOffset = emu.scrollback.length;
-    if (offset > maxOffset) offset = maxOffset;
-    for (var y = 0; y < emu.rows; y++) {
-      var row = emu.line(y, offset);
-      rowsEls[y].innerHTML = row ? renderRow(row, y) : '';
-    }
-    emu.dirty = false;
-  }
-
-  function schedule() {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(render);
-  }
-
-  function writeBytes(bytes) {
-    var text = decoder.decode(bytes, { stream: true });
-    var atBottom = offset === 0;
-    var before = emu.scrollback.length;
-    emu.write(text);
-    if (!atBottom) offset += emu.scrollback.length - before;
-    schedule();
-  }
-
-  function b64ToBytes(b64) {
-    var bin = atob(b64);
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
-  }
-
-  setInterval(function () { cursorOn = !cursorOn; if (emu && emu.cursorVisible && offset === 0) schedule(); }, 600);
-
-  function resetInput() {
-    if (inputEl.value !== SENTINEL) inputEl.value = SENTINEL;
-    try { inputEl.setSelectionRange(SENTINEL.length, SENTINEL.length); } catch (e) {}
-  }
-
-  function applyCtrl(text) {
-    if (window.ctrl && text.length >= 1) {
-      var c = emu.ctrlChar(text.charAt(0));
-      window.ctrl = false;
-      if (c !== null) return c + text.substring(1);
-    }
-    return text;
-  }
-
-  var composing = false;
-
-  inputEl.addEventListener('compositionstart', function () { composing = true; });
-  inputEl.addEventListener('compositionend', function (e) {
-    composing = false;
-    if (e.data) send(applyCtrl(e.data));
-    resetInput();
+  var fitTimer = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(fit, 80);
   });
 
-  inputEl.addEventListener('beforeinput', function (e) {
-    if (composing || e.isComposing) return;
-    var t = e.inputType;
-    if (t === 'deleteContentBackward') {
-      send('\x7f');
-      e.preventDefault();
-    } else if (t === 'insertLineBreak' || t === 'insertParagraph') {
-      send('\r');
-      e.preventDefault();
-    } else if (t === 'insertText' || t === 'insertReplacementText') {
-      if (e.data) send(applyCtrl(e.data));
-      e.preventDefault();
-    } else if (t === 'insertFromPaste') {
-      e.preventDefault();
-    }
-    resetInput();
-  });
-
-  inputEl.addEventListener('input', function () {
-    if (!composing) resetInput();
-  });
-
-  inputEl.addEventListener('paste', function (e) {
-    var data = (e.clipboardData || window.clipboardData).getData('text');
-    e.preventDefault();
-    if (!data) return;
-    data = data.replace(/\r?\n/g, '\r');
-    send(emu.bracketedPaste ? '\x1b[200~' + data + '\x1b[201~' : data);
-  });
-
-  inputEl.addEventListener('keydown', function (e) {
-    if (e.isComposing || e.keyCode === 229) return;
-    var mods = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
-    var seq = null;
-    if (e.key && e.key.length > 1) {
-      seq = emu.encodeKey(e.key, mods);
-    } else if (e.key && e.key.length === 1) {
-      if (e.ctrlKey || window.ctrl) {
-        seq = emu.ctrlChar(e.key);
-        if (seq !== null && e.altKey) seq = '\x1b' + seq;
-        window.ctrl = false;
-      } else if (e.altKey && !e.metaKey) {
-        seq = '\x1b' + e.key;
-      }
-    }
-    if (seq !== null) {
-      e.preventDefault();
-      send(seq);
-      offset = 0;
-      schedule();
-    }
-  });
-
-  var touchY = null, touchMoved = false, touchAccum = 0;
+  var pinchDistance = 0, pinchSize = 0, startY = 0, moved = false;
 
   function distance(t) {
     return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   }
 
-  screenEl.addEventListener('touchstart', function (e) {
+  function swallow(e) {
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+  }
+
+  container.addEventListener('touchstart', function (e) {
     if (e.touches.length === 2) {
       pinchDistance = distance(e.touches);
-      pinchSize = fontSize;
-      touchY = null;
-      touchMoved = true;
-      return;
+      pinchSize = term.options.fontSize;
+      moved = true;
+      swallow(e);
+    } else {
+      startY = e.touches[0].clientY;
+      moved = false;
     }
-    if (e.touches.length === 1) { touchY = e.touches[0].clientY; touchMoved = false; touchAccum = 0; }
-  }, { passive: true });
-  screenEl.addEventListener('touchmove', function (e) {
-    if (e.touches.length === 2 && pinchDistance > 0) {
+  }, { capture: true, passive: false });
+
+  container.addEventListener('touchmove', function (e) {
+    if (pinchDistance > 0) {
+      swallow(e);
+      if (e.touches.length !== 2) return;
       var size = Math.round(pinchSize * distance(e.touches) / pinchDistance);
       size = Math.max(MIN_FONT, Math.min(MAX_FONT, size));
-      if (size !== fontSize) {
-        fontSize = size;
-        measure();
+      if (size !== term.options.fontSize) {
+        term.options.fontSize = size;
+        fit();
       }
-      return;
+    } else if (Math.abs(e.touches[0].clientY - startY) > 8) {
+      moved = true;
     }
-    if (touchY === null || e.touches.length !== 1) return;
-    var y = e.touches[0].clientY;
-    touchAccum += y - touchY;
-    touchY = y;
-    var lines = Math.trunc(touchAccum / lineH);
-    if (lines !== 0) {
-      touchAccum -= lines * lineH;
-      touchMoved = true;
-      offset = Math.max(0, Math.min(emu.scrollback.length, offset + lines));
-      schedule();
-    } else if (Math.abs(touchAccum) > 6) {
-      touchMoved = true;
+  }, { capture: true, passive: false });
+
+  function endTouch(e) {
+    if (pinchDistance > 0) {
+      swallow(e);
+      if (e.touches.length === 0) {
+        pinchDistance = 0;
+        try { localStorage.setItem('fontSize', String(term.options.fontSize)); } catch (err) {}
+      }
+    } else if (!moved && e.type === 'touchend') {
+      term.focus();
     }
-  }, { passive: true });
-  function endPinch() {
-    if (pinchDistance === 0) return;
-    pinchDistance = 0;
-    try { localStorage.setItem('fontSize', String(fontSize)); } catch (e) {}
-    fit();
   }
+  container.addEventListener('touchend', endTouch, { capture: true, passive: false });
+  container.addEventListener('touchcancel', endTouch, { capture: true, passive: false });
 
-  screenEl.addEventListener('touchend', function (e) {
-    if (e.touches.length < 2) endPinch();
-    if (!touchMoved) focusInput();
-    touchY = null;
-  }, { passive: true });
-  screenEl.addEventListener('touchcancel', function () {
-    endPinch();
-    touchY = null;
-  }, { passive: true });
-  screenEl.addEventListener('wheel', function (e) {
-    var lines = Math.sign(-e.deltaY) * 3;
-    offset = Math.max(0, Math.min(emu.scrollback.length, offset + lines));
-    schedule();
-    e.preventDefault();
-  }, { passive: false });
-  screenEl.addEventListener('click', function () { focusInput(); });
-
-  function focusInput() {
-    resetInput();
-    inputEl.focus();
-  }
-
-  window.addEventListener('resize', fit);
-
-  window.term = {
-    writeB64: function (b64) { writeBytes(b64ToBytes(b64)); },
-    input: function (s) { send(s); },
-    focus: focusInput,
-    reset: function () { emu.reset(); offset = 0; schedule(); }
-  };
   window.ctrl = false;
+  window.term = {
+    writeB64: function (b64) {
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      term.write(bytes);
+    },
+    input: function (s) { call('input', s); },
+    focus: function () { term.focus(); },
+    reset: function () { term.reset(); }
+  };
 
   fit();
-  resetInput();
-  var ready = bridge('ready');
-  if (ready) ready();
+  call('resize', term.cols, term.rows);
+  call('ready');
 })();
 </script>
 </body>

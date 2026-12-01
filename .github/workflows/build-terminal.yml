@@ -24,7 +24,7 @@ on:
         required: false
         default: ''
       bundle_system:
-        description: Build Debian arm64 and bundle it into the APK
+        description: Build Alpine arm64 and bundle it into the APK
         required: false
         default: 'true'
 
@@ -218,28 +218,28 @@ jobs:
           if [ "$WITH_GPU" = "true" ]; then cp gpu-libs/*.so jniLibs/arm64-v8a/; fi
           ls -la jniLibs/arm64-v8a
 
-      - name: Restore Debian system
-        id: debian
+      - name: Restore Linux system
+        id: system
         if: env.BUNDLE_SYSTEM == 'true'
         uses: actions/cache/restore@v4
         with:
           path: bundle_assets
-          key: google-debian-${{ hashFiles('scripts/google-debian.sh') }}
+          key: alpine-${{ hashFiles('scripts/build-alpine.sh') }}
 
-      - name: Debian system
-        if: env.BUNDLE_SYSTEM == 'true' && steps.debian.outputs.cache-hit != 'true'
+      - name: Alpine system
+        if: env.BUNDLE_SYSTEM == 'true' && steps.system.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd zip pigz curl || \
-          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd zip pigz curl
-          scripts/google-debian.sh bundle_assets/assets/debian
+          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs cpio zstd zip curl || \
+          sudo apt-get install -y qemu-user-binfmt qemu-user binfmt-support e2fsprogs cpio zstd zip curl
+          scripts/build-alpine.sh bundle_assets/assets/debian
 
-      - name: Save Debian system
-        if: env.BUNDLE_SYSTEM == 'true' && steps.debian.outputs.cache-hit != 'true'
+      - name: Save Linux system
+        if: env.BUNDLE_SYSTEM == 'true' && steps.system.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: bundle_assets
-          key: google-debian-${{ hashFiles('scripts/google-debian.sh') }}
+          key: alpine-${{ hashFiles('scripts/build-alpine.sh') }}
 
       - uses: actions/setup-java@v4
         with:
@@ -260,11 +260,11 @@ jobs:
           if [ -n "${{ github.event.inputs.image_url }}" ]; then ARGS="$ARGS -Pimage.url=${{ github.event.inputs.image_url }}"; fi
           gradle assembleRelease $ARGS --no-daemon
 
-      - name: Inject Debian into APK
+      - name: Inject Linux system into APK
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
           APK=$(ls build/outputs/apk/release/*.apk | head -1)
-          echo "Wstrzykiwanie systemu Debian do $APK..."
+          echo "Wstrzykiwanie systemu Linux do $APK..."
           (cd bundle_assets && zip -0 -r "$GITHUB_WORKSPACE/$APK" assets/debian)
 
           echo "Optymalizacja zipalign..."
@@ -291,7 +291,7 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcrate.so'
           unzip -l "$APK" | grep -q 'assets/terminal/index.html'
           if [ "$BUNDLE_SYSTEM" = "true" ]; then
-            for f in kernel initrd root_part.gz; do
+            for f in kernel initrd cmdline.txt root_part.gz; do
               unzip -Z1 "$APK" | grep -qx "assets/debian/$f" || { echo "missing assets/debian/$f"; exit 1; }
             done
           fi

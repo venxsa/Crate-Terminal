@@ -150,7 +150,7 @@ internal data class ConfigJson(
     companion object {
         const val CONSOLE_SERIAL = 0
         const val CONSOLE_VIRTIO = 1
-        private const val MAX_CPUS = 8
+        private const val MAX_CPUS = 4
         private const val MIN_MEMORY_MIB = 256
         private const val MAX_DISPLAY_SIDE = 1600f
 
