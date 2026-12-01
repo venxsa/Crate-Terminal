@@ -34,7 +34,7 @@ permissions:
 jobs:
   build:
     name: build-terminal
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       API: "28"
@@ -221,7 +221,8 @@ jobs:
         if: env.BUNDLE_SYSTEM == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd
+          sudo apt-get install -y debootstrap qemu-user-static binfmt-support debian-archive-keyring e2fsprogs zstd || \
+          sudo apt-get install -y debootstrap qemu-user-binfmt qemu-user binfmt-support debian-archive-keyring e2fsprogs zstd
           scripts/build-debian.sh assets/debian
       - uses: actions/setup-java@v4
         with:
