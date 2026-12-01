@@ -20,6 +20,8 @@ import android.util.Log
 import com.android.virtualization.terminal.MainActivity.Companion.TAG
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -102,9 +104,48 @@ internal object LocalImage {
             }
         }
         GZIPInputStream(context.assets.open("$ASSET_DIR/$ASSET_DISK"), 1 shl 16).use { input ->
-            Files.copy(input, dest.resolve("root_part"), StandardCopyOption.REPLACE_EXISTING)
+            copySparse(input, dest.resolve("root_part"))
         }
-        finish(dest, initrd != null, DEFAULT_CMDLINE)
+        val cmdline =
+            if (CMDLINE_FILE in names) {
+                context.assets.open("$ASSET_DIR/$CMDLINE_FILE").use {
+                    it.readBytes().decodeToString().trim()
+                }
+            } else {
+                DEFAULT_CMDLINE
+            }
+        finish(dest, initrd != null, cmdline)
+    }
+
+    @Throws(IOException::class)
+    private fun copySparse(input: InputStream, dest: Path) {
+        Files.deleteIfExists(dest)
+        val buffer = ByteArray(1 shl 16)
+        RandomAccessFile(dest.toFile(), "rw").use { output ->
+            var position = 0L
+            while (true) {
+                var length = 0
+                while (length < buffer.size) {
+                    val read = input.read(buffer, length, buffer.size - length)
+                    if (read < 0) break
+                    length += read
+                }
+                if (length == 0) break
+                if (!isZero(buffer, length)) {
+                    output.seek(position)
+                    output.write(buffer, 0, length)
+                }
+                position += length
+            }
+            output.setLength(position)
+        }
+    }
+
+    private fun isZero(buffer: ByteArray, length: Int): Boolean {
+        for (i in 0 until length) {
+            if (buffer[i] != 0.toByte()) return false
+        }
+        return true
     }
 
     @Throws(IOException::class)
@@ -113,7 +154,7 @@ internal object LocalImage {
             JSONObject()
                 .put("name", "debian")
                 .put("cpu_topology", "match_host")
-                .put("memory_mib", 2048)
+                .put("memory_mib", 1024)
                 .put("kernel", "\$PAYLOAD_DIR/kernel")
                 .put("params", cmdline)
                 .put("network", true)
